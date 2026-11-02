@@ -93,13 +93,7 @@ export function formatPeriodsSummary(periods: number[]): string {
       const currIdx = ALL_PERIODS.indexOf(p as any);
 
       if (currIdx === prevIdx + 1) {
-        if (prevP === 0) {
-          // If prev was lunch (0), finish the morning-into-lunch group (e.g. 3교시~점심시간), and start afternoon at 5
-          groups.push(currentGroup);
-          currentGroup = [p];
-        } else {
-          currentGroup.push(p);
-        }
+        currentGroup.push(p);
       } else {
         groups.push(currentGroup);
         currentGroup = [p];
