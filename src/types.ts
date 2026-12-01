@@ -139,14 +139,14 @@ export function formatPeriodsSummary(periods: number[]): string {
 }
 
 export const WORK_REPORT_PERIOD_TIMES: Record<number, { start: string; end: string }> = {
-  1: { start: '08:30', end: '09:30' },
-  2: { start: '09:30', end: '10:30' },
-  3: { start: '10:30', end: '11:30' },
-  4: { start: '11:30', end: '12:30' },
-  0: { start: '12:30', end: '13:30' },
-  5: { start: '13:30', end: '14:30' },
-  6: { start: '14:30', end: '15:30' },
-  7: { start: '15:30', end: '16:30' },
+  1: { start: '08:40', end: '09:40' },
+  2: { start: '09:40', end: '10:40' },
+  3: { start: '10:40', end: '11:40' },
+  4: { start: '11:40', end: '12:40' },
+  0: { start: '12:40', end: '13:40' },
+  5: { start: '13:40', end: '14:40' },
+  6: { start: '14:40', end: '15:40' },
+  7: { start: '15:40', end: '16:40' },
 };
 
 export function formatWorkTimeRanges(periods: number[]): string[] {
