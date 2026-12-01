@@ -137,3 +137,57 @@ export function formatPeriodsSummary(periods: number[]): string {
 
   return formattedGroups.join(', ');
 }
+
+export const WORK_REPORT_PERIOD_TIMES: Record<number, { start: string; end: string }> = {
+  1: { start: '08:30', end: '09:30' },
+  2: { start: '09:30', end: '10:30' },
+  3: { start: '10:30', end: '11:30' },
+  4: { start: '11:30', end: '12:30' },
+  0: { start: '12:30', end: '13:30' },
+  5: { start: '13:30', end: '14:30' },
+  6: { start: '14:30', end: '15:30' },
+  7: { start: '15:30', end: '16:30' },
+};
+
+export function formatWorkTimeRanges(periods: number[]): string[] {
+  if (!periods || periods.length === 0) return [];
+  const uniquePeriods = Array.from(new Set(periods)).sort(comparePeriods);
+  if (uniquePeriods.length === 0) return [];
+
+  const groups: number[][] = [];
+  let currentGroup: number[] = [];
+
+  for (let i = 0; i < uniquePeriods.length; i++) {
+    const p = uniquePeriods[i];
+    if (currentGroup.length === 0) {
+      currentGroup.push(p);
+    } else {
+      const prevP = currentGroup[currentGroup.length - 1];
+      const prevIdx = ALL_PERIODS.indexOf(prevP as any);
+      const currIdx = ALL_PERIODS.indexOf(p as any);
+
+      if (currIdx === prevIdx + 1) {
+        currentGroup.push(p);
+      } else {
+        groups.push(currentGroup);
+        currentGroup = [p];
+      }
+    }
+  }
+  if (currentGroup.length > 0) {
+    groups.push(currentGroup);
+  }
+
+  return groups
+    .map(group => {
+      const first = WORK_REPORT_PERIOD_TIMES[group[0]];
+      const last = WORK_REPORT_PERIOD_TIMES[group[group.length - 1]];
+      if (!first || !last) return '';
+      return `${first.start}~${last.end}`;
+    })
+    .filter(Boolean);
+}
+
+export function formatWorkTimeSummary(periods: number[]): string {
+  return formatWorkTimeRanges(periods).join(', ');
+}

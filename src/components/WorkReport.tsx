@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { X, Printer, Calendar as CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-react';
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, getMonth, getYear, parseISO, addMonths, subMonths, startOfWeek } from 'date-fns';
 import { ko } from 'date-fns/locale';
-import { Tutor, Reservation, PERIOD_TIMES, ALL_PERIODS, comparePeriods, formatPeriodsSummary } from '../types';
+import { Tutor, Reservation, ALL_PERIODS, comparePeriods, formatWorkTimeRanges } from '../types';
 import { cn } from '../lib/utils';
 
 interface WorkReportProps {
@@ -127,10 +127,12 @@ export default function WorkReport({ tutor, reservations, confirmerName, onClose
     }));
     const hasMore = uniqueTasks.size > 1;
 
+    const timeRanges = formatWorkTimeRanges(dayRes.map(r => r.period));
+
     return {
       date,
       count: dayRes.length,
-      periods: formatPeriodsSummary(dayRes.map(r => r.period)),
+      timeRanges,
       description: `${firstSummary}${hasMore ? ' 등' : ''}`
     };
   });
@@ -261,7 +263,7 @@ export default function WorkReport({ tutor, reservations, confirmerName, onClose
                     <tr className="bg-gray-100/50 h-[33px] print:h-[32px]">
                       <th className="w-[45px]">연번</th>
                       <th className="w-[125px]">일 시</th>
-                      <th className="w-[125px]">근무 시간</th>
+                      <th className="w-[132px]">근무 시간</th>
                       <th className="">주 요 업 무</th>
                       <th className="w-[56px]">확 인</th>
                     </tr>
@@ -271,7 +273,24 @@ export default function WorkReport({ tutor, reservations, confirmerName, onClose
                       <tr key={idx} className="h-[33px] print:h-[32px]">
                         <td>{idx + 1}</td>
                         <td className="text-[11px] print:text-[10.5px] whitespace-nowrap">{format(parseISO(row.date), 'yyyy. MM. dd. (EEE)', { locale: ko })}</td>
-                        <td className="text-[11px] print:text-[10.5px] whitespace-nowrap">{row.periods ? `${row.count}시간(${row.periods})` : `${row.count}시간`}</td>
+                        <td className="text-[11px] print:text-[10.5px] leading-[13px] print:leading-[12px]">
+                          {row.timeRanges.length === 0 ? (
+                            <span className="whitespace-nowrap">{row.count}시간</span>
+                          ) : row.timeRanges.length === 1 ? (
+                            <span className="whitespace-nowrap">{row.count}시간({row.timeRanges[0]})</span>
+                          ) : (
+                            <span>
+                              <span className="whitespace-nowrap">{row.count}시간(</span>
+                              {row.timeRanges.map((range, rIdx) => (
+                                <React.Fragment key={rIdx}>
+                                  <span className="whitespace-nowrap">{range}</span>
+                                  {rIdx < row.timeRanges.length - 1 ? ', ' : ''}
+                                </React.Fragment>
+                              ))}
+                              )
+                            </span>
+                          )}
+                        </td>
                         <td className="task-description-cell font-medium text-[11.5px] print:text-[10.5px]">
                           <div className="line-clamp-2 leading-[14px] print:leading-[13px]">
                             {row.description}
