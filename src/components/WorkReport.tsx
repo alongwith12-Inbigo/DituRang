@@ -3,8 +3,9 @@ import { motion } from 'motion/react';
 import { X, Printer, Calendar as CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-react';
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, getMonth, getYear, parseISO, addMonths, subMonths, startOfWeek } from 'date-fns';
 import { ko } from 'date-fns/locale';
-import { Tutor, Reservation, ALL_PERIODS, comparePeriods, formatWorkTimeRanges } from '../types';
+import { Tutor, Reservation, ALL_PERIODS, comparePeriods, formatWorkTimeRanges, SEM1_START_DATE, SEM2_END_DATE } from '../types';
 import { cn } from '../lib/utils';
+import { isTutorScheduled } from '../lib/slotUtils';
 
 interface WorkReportProps {
   tutor: Tutor;
@@ -43,11 +44,7 @@ export default function WorkReport({ tutor, reservations, confirmerName, onClose
   };
 
   const isSlotActive = (dateStr: string, period: number) => {
-    const dayDate = parseISO(dateStr);
-    const dayIdx = (dayDate.getDay() + 6) % 7; // Monday = 0
-    if (dayIdx >= 5) return false;
-    const mon = getWeekStart(dateStr);
-    return tutor.weekOverrides?.[mon]?.[dayIdx]?.includes(period) ?? tutor.workSchedule?.[dayIdx]?.includes(period) ?? false;
+    return isTutorScheduled(tutor, dateStr, period);
   };
 
   // Group reservations by date
@@ -90,7 +87,7 @@ export default function WorkReport({ tutor, reservations, confirmerName, onClose
   });
 
   const rowData = Object.keys(groupedByDate)
-    .filter(dateStr => dateStr >= '2026-04-28') // Enforce system start date
+    .filter(dateStr => dateStr >= SEM1_START_DATE && dateStr <= SEM2_END_DATE) // Enforce active school-year period
     .sort()
     .map(date => {
     const dayRes = [...groupedByDate[date]].sort((a, b) => comparePeriods(a.period, b.period));

@@ -14,6 +14,7 @@ import {
   LUNCH_PERIOD
 } from '../types';
 import { cn } from '../lib/utils';
+import { isTutorScheduled } from '../lib/slotUtils';
 
 interface TimetableProps {
   tutor: Tutor | undefined;
@@ -114,8 +115,7 @@ export default function Timetable({ tutor, reservations, schoolEvents, weekRange
                 </td>
                 {weekRange.map((day, dIdx) => {
                   const reservation = getReservation(day.date, period);
-                  const mon = weekRange[0]?.date || getWeekStart(day.date);
-                  const active = tutor.weekOverrides?.[mon]?.[dIdx]?.includes(period) ?? tutor.workSchedule?.[dIdx]?.includes(period);
+                  const active = isTutorScheduled(tutor, day.date, period);
                   const closed = isMonthClosed(day.date);
                   
                   return (

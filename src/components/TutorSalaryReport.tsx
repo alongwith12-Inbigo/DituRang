@@ -3,6 +3,7 @@ import { format, startOfMonth, endOfMonth, eachDayOfInterval, startOfWeek, addDa
 import { ko } from 'date-fns/locale';
 import { Tutor, Reservation, SchoolEvent, ALL_PERIODS, LUNCH_PERIOD, comparePeriods } from '../types';
 import { cn } from '../lib/utils';
+import { isTutorScheduled } from '../lib/slotUtils';
 import { 
   Coins, 
   Clock, 
@@ -134,19 +135,9 @@ export default function TutorSalaryReport({ tutors, reservations = [], schoolEve
     return format(monday, 'yyyy-MM-dd');
   };
 
-  // Helper to check if slot is active
+  // Helper to check if slot is active (respects 1st/2nd semester default schedules & 2026-04-28 ~ 2026-12-31 bounds)
   const isSlotActive = (tutor: Tutor, dateStr: string, period: number) => {
-    // Check system start date restriction
-    if (selectedYear === 2026 && dateStr < SYSTEM_START_DATE) {
-      return false;
-    }
-
-    const dayDate = parseISO(dateStr);
-    const dayIdx = (dayDate.getDay() + 6) % 7; // Monday = 0
-    if (dayIdx >= 5) return false; // Weekend
-
-    const mon = getWeekStart(dateStr);
-    return tutor.weekOverrides?.[mon]?.[dayIdx]?.includes(period) ?? tutor.workSchedule?.[dayIdx]?.includes(period) ?? false;
+    return isTutorScheduled(tutor, dateStr, period);
   };
 
   const tutor1 = tutors.find(t => t.id === 'tutor1') || tutors[0] || { id: 'tutor1', name: '튜터 1', isActive: true, workSchedule: {} };

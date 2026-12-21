@@ -4,8 +4,9 @@ import { X, Save, Lock, Unlock, UserPlus, Trash2, CheckCircle2, Settings, Check,
 import { setDoc, doc, updateDoc, collection, addDoc, deleteDoc, serverTimestamp, query, orderBy, onSnapshot } from 'firebase/firestore';
 import { startOfWeek, startOfToday, addWeeks, addDays, format, parseISO } from 'date-fns';
 import { db, auth } from '../lib/firebase';
-import { Tutor, DAYS, SchoolEvent, Reservation, ALL_PERIODS, LUNCH_PERIOD, PERIOD_TIMES, comparePeriods } from '../types';
+import { Tutor, DAYS, SchoolEvent, Reservation, ALL_PERIODS, LUNCH_PERIOD, PERIOD_TIMES, comparePeriods, SemesterKey, WeeklySchedule, SEM1_START_DATE, SEM1_END_DATE, SEM2_START_DATE, SEM2_END_DATE, RECOVERED_SEM1_SCHEDULES } from '../types';
 import { cn } from '../lib/utils';
+import { getSemesterForDate, getTutorSemesterSchedule, getScheduledPeriodsForDate, isWeekWithinActivePeriod } from '../lib/slotUtils';
 import TutorSalaryReport from './TutorSalaryReport';
 
 interface AdminPanelProps {
@@ -189,45 +190,93 @@ export default function AdminPanel({ tutors, schoolEvents, onClose, closedMonths
   const [newEventTitle, setNewEventTitle] = React.useState('');
   
   // Week management
-  const [selectedWeekOffset, setSelectedWeekOffset] = React.useState(0);
   const [editMode, setEditMode] = React.useState<'default' | 'week'>('default');
+  const [defaultSemester, setDefaultSemester] = React.useState<SemesterKey>('sem2');
 
   const availableWeeks = React.useMemo(() => {
-    const list = [];
-    const today = startOfToday();
-    // Support from 24 weeks ago (-24) to 20 weeks in the future (+20)
-    for (let offset = -24; offset <= 20; offset++) {
-      const start = startOfWeek(addWeeks(today, offset), { weekStartsOn: 1 });
+    const list: { dateStr: string; start: Date; end: Date; displayLabel: string; semesterLabel: string }[] = [];
+    let start = startOfWeek(parseISO(SEM1_START_DATE), { weekStartsOn: 1 });
+    const lastWeekStart = startOfWeek(parseISO(SEM2_END_DATE), { weekStartsOn: 1 });
+
+    while (start <= lastWeekStart) {
       const end = addDays(start, 4);
       const dateStr = format(start, 'yyyy-MM-dd');
+      const endStr = format(end, 'yyyy-MM-dd');
       const endFormat = start.getFullYear() === end.getFullYear() ? 'MM.dd' : 'yyyy.MM.dd';
       const displayLabel = `${format(start, 'yyyy.MM.dd')} ~ ${format(end, endFormat)}`;
+      const startSem = getSemesterForDate(dateStr);
+      const endSem = getSemesterForDate(endStr);
+      let semesterLabel = '2학기';
+      if (startSem === 'sem1' && endSem === 'sem2') semesterLabel = '1·2학기';
+      else if (endSem === 'sem1' || startSem === 'sem1') semesterLabel = '1학기';
 
       list.push({
-        offset,
         dateStr,
         start,
         end,
-        displayLabel
+        displayLabel,
+        semesterLabel
       });
+      start = addWeeks(start, 1);
     }
     return list;
   }, []);
 
-  const currentWeekObj = availableWeeks.find(w => w.offset === selectedWeekOffset) || availableWeeks.find(w => w.offset === 0) || availableWeeks[0];
+  const [selectedWeekStart, setSelectedWeekStart] = React.useState<string>(() => {
+    const thisMon = format(startOfWeek(startOfToday(), { weekStartsOn: 1 }), 'yyyy-MM-dd');
+    if (thisMon >= '2026-04-27' && thisMon <= '2026-12-28') return thisMon;
+    return '2026-12-28';
+  });
+
+  const currentWeekObj = availableWeeks.find(w => w.dateStr === selectedWeekStart) || availableWeeks[availableWeeks.length - 1];
   const targetWeekStart = currentWeekObj.dateStr;
 
-  // Initialize with exactly 2 tutors, merging existing data if available
+  const cloneSchedule = (sched?: WeeklySchedule): WeeklySchedule => {
+    const result: WeeklySchedule = {};
+    for (let i = 0; i < 5; i++) {
+      result[i] = [...(sched?.[i] || [])];
+    }
+    return result;
+  };
+
+  // Initialize with exactly 2 tutors, merging existing data and separating sem1/sem2 defaults
   React.useEffect(() => {
-    const base = [
-      { id: 'tutor1', name: '튜터 1', isActive: true, workSchedule: { 0: [1,2,3,4,5,6,7], 1: [1,2,3,4,5,6,7], 2: [1,2,3,4,5,6,7], 3: [1,2,3,4,5,6,7], 4: [1,2,3,4,5,6,7] }, weekOverrides: {} } as Tutor,
-      { id: 'tutor2', name: '튜터 2', isActive: false, workSchedule: { 0: [1,2,3,4,5,6,7], 1: [1,2,3,4,5,6,7], 2: [1,2,3,4,5,6,7], 3: [1,2,3,4,5,6,7], 4: [1,2,3,4,5,6,7] }, weekOverrides: {} } as Tutor
+    const base: Tutor[] = [
+      {
+        id: 'tutor1',
+        name: '튜터 1',
+        isActive: true,
+        workSchedule: { 0: [], 1: [], 2: [], 3: [], 4: [] },
+        semesterSchedules: {
+          sem1: cloneSchedule(RECOVERED_SEM1_SCHEDULES.tutor1),
+          sem2: { 0: [], 1: [], 2: [], 3: [], 4: [] }
+        },
+        weekOverrides: {}
+      },
+      {
+        id: 'tutor2',
+        name: '튜터 2',
+        isActive: false,
+        workSchedule: { 0: [], 1: [], 2: [], 3: [], 4: [] },
+        semesterSchedules: {
+          sem1: cloneSchedule(RECOVERED_SEM1_SCHEDULES.tutor2),
+          sem2: { 0: [], 1: [], 2: [], 3: [], 4: [] }
+        },
+        weekOverrides: {}
+      }
     ];
 
     if (tutors.length > 0) {
       const merged = base.map(b => {
         const found = tutors.find(t => t.id === b.id);
-        return found ? found : b;
+        if (!found) return b;
+        return {
+          ...found,
+          semesterSchedules: {
+            sem1: cloneSchedule(getTutorSemesterSchedule(found, 'sem1')),
+            sem2: cloneSchedule(getTutorSemesterSchedule(found, 'sem2'))
+          }
+        };
       });
       setEditTutors(merged);
     } else {
@@ -295,21 +344,42 @@ export default function AdminPanel({ tutors, schoolEvents, onClose, closedMonths
     }
   };
 
+  const getWeekEffectiveSchedule = (tutor: Tutor, weekStart: string): WeeklySchedule => {
+    const result: WeeklySchedule = {};
+    const weekStartDate = parseISO(weekStart);
+    for (let i = 0; i < 5; i++) {
+      const dayStr = format(addDays(weekStartDate, i), 'yyyy-MM-dd');
+      result[i] = [...getScheduledPeriodsForDate(tutor, dayStr)];
+    }
+    return result;
+  };
+
   const toggleDayPeriod = (tutorId: string, dayIdx: number, period: number) => {
     setEditTutors(prev => prev.map(t => {
       if (t.id === tutorId) {
         if (editMode === 'default') {
-          const schedule = { ...t.workSchedule };
-          const dayPeriods = [...(schedule[dayIdx] || [])];
+          const sem1 = cloneSchedule(getTutorSemesterSchedule(t, 'sem1'));
+          const sem2 = cloneSchedule(getTutorSemesterSchedule(t, 'sem2'));
+          const target = defaultSemester === 'sem1' ? sem1 : sem2;
+          const dayPeriods = [...(target[dayIdx] || [])];
           if (dayPeriods.includes(period)) {
-            schedule[dayIdx] = dayPeriods.filter(p => p !== period);
+            target[dayIdx] = dayPeriods.filter(p => p !== period);
           } else {
-            schedule[dayIdx] = [...dayPeriods, period].sort(comparePeriods);
+            target[dayIdx] = [...dayPeriods, period].sort(comparePeriods);
           }
-          return { ...t, workSchedule: schedule };
+          return {
+            ...t,
+            workSchedule: defaultSemester === 'sem2' ? cloneSchedule(sem2) : t.workSchedule,
+            semesterSchedules: { sem1, sem2 }
+          };
         } else {
+          const dayDateStr = format(addDays(parseISO(targetWeekStart), dayIdx), 'yyyy-MM-dd');
+          if (!getSemesterForDate(dayDateStr)) return t;
+
           const overrides = { ...(t.weekOverrides || {}) };
-          const currentWeekSchedule = { ...(overrides[targetWeekStart] || t.workSchedule) };
+          const currentWeekSchedule = overrides[targetWeekStart]
+            ? cloneSchedule(overrides[targetWeekStart])
+            : getWeekEffectiveSchedule(t, targetWeekStart);
           const dayPeriods = [...(currentWeekSchedule[dayIdx] || [])];
           
           if (dayPeriods.includes(period)) {
@@ -348,22 +418,24 @@ export default function AdminPanel({ tutors, schoolEvents, onClose, closedMonths
     
     setEditTutors(prev => prev.map(t => {
       if (t.id === tutorId) {
-        const sourceSchedule = (editMode === 'week' && t.weekOverrides?.[targetWeekStart]) 
-          ? t.weekOverrides[targetWeekStart] 
-          : t.workSchedule;
+        const sourceSchedule = editMode === 'week'
+          ? (t.weekOverrides?.[targetWeekStart] ? cloneSchedule(t.weekOverrides[targetWeekStart]) : getWeekEffectiveSchedule(t, targetWeekStart))
+          : cloneSchedule(getTutorSemesterSchedule(t, defaultSemester));
         
         const newOverrides = { ...(t.weekOverrides || {}) };
         applyingWeeks.forEach(week => {
-          newOverrides[week] = JSON.parse(JSON.stringify(sourceSchedule));
+          const masked = cloneSchedule(sourceSchedule);
+          const weekStartDate = parseISO(week);
+          for (let i = 0; i < 5; i++) {
+            const ds = format(addDays(weekStartDate, i), 'yyyy-MM-dd');
+            if (!getSemesterForDate(ds)) {
+              masked[i] = [];
+            }
+          }
+          newOverrides[week] = masked;
         });
-        
-        // Also update default if current is default
-        let newWorkSchedule = t.workSchedule;
-        if (editMode === 'default') {
-          newWorkSchedule = JSON.parse(JSON.stringify(sourceSchedule));
-        }
 
-        return { ...t, weekOverrides: newOverrides, workSchedule: newWorkSchedule };
+        return { ...t, weekOverrides: newOverrides };
       }
       return t;
     }));
@@ -384,17 +456,36 @@ export default function AdminPanel({ tutors, schoolEvents, onClose, closedMonths
     setIsSaving(true);
     try {
       const promises = editTutors.map(t => {
+        const sem1 = cloneSchedule(getTutorSemesterSchedule(t, 'sem1'));
+        const sem2 = cloneSchedule(getTutorSemesterSchedule(t, 'sem2'));
+
+        // Keep only overrides overlapping 2026-04-28 ~ 2026-12-31, and clear out-of-range weekday slots
+        const cleanedOverrides: { [weekStart: string]: WeeklySchedule } = {};
+        Object.entries(t.weekOverrides || {}).forEach(([weekKey, sched]) => {
+          if (!isWeekWithinActivePeriod(weekKey)) return;
+          const sanitized = cloneSchedule(sched as WeeklySchedule);
+          const weekStartDate = parseISO(weekKey);
+          for (let i = 0; i < 5; i++) {
+            const ds = format(addDays(weekStartDate, i), 'yyyy-MM-dd');
+            if (!getSemesterForDate(ds)) {
+              sanitized[i] = [];
+            }
+          }
+          cleanedOverrides[weekKey] = sanitized;
+        });
+
         return setDoc(doc(db, 'tutors', t.id), {
           name: t.name,
           isActive: t.isActive,
-          workSchedule: t.workSchedule,
-          weekOverrides: t.weekOverrides || {}
+          workSchedule: sem2,
+          semesterSchedules: { sem1, sem2 },
+          weekOverrides: cleanedOverrides
         }, { merge: true });
       });
 
       await Promise.all(promises);
       
-      alert("설정이 저장되었습니다.");
+      alert("설정이 저장되었습니다. (학기별 기본 시간표 분리 및 4/28~12/31 외 날짜 정리 완료)");
       onClose();
     } catch (err) {
       console.error(err);
@@ -529,7 +620,7 @@ export default function AdminPanel({ tutors, schoolEvents, onClose, closedMonths
         <div className="flex-1 overflow-y-auto p-10">
           {activeTab === 'tutor' ? (
             <div className="space-y-10">
-              <div className="flex items-center gap-4 bg-white p-1.5 rounded-2xl border border-[#EEEEEE] shadow-sm self-start mb-6 w-fit">
+              <div className="flex flex-wrap items-center gap-4 bg-white p-1.5 rounded-2xl border border-[#EEEEEE] shadow-sm self-start mb-6 w-fit">
                 <div className="flex">
                   <button 
                     onClick={() => setEditMode('default')}
@@ -538,7 +629,7 @@ export default function AdminPanel({ tutors, schoolEvents, onClose, closedMonths
                       editMode === 'default' ? "bg-[#455A64] text-white" : "text-[#90A4AE] hover:bg-[#F5F5F5]"
                     )}
                   >
-                    기본 주간 (Default)
+                    기본 주간 (학기별)
                   </button>
                   <button 
                     onClick={() => setEditMode('week')}
@@ -551,16 +642,43 @@ export default function AdminPanel({ tutors, schoolEvents, onClose, closedMonths
                   </button>
                 </div>
 
+                {editMode === 'default' && (
+                  <div className="flex items-center gap-1 border-l pl-4 border-[#EEEEEE]">
+                    <button
+                      onClick={() => setDefaultSemester('sem1')}
+                      className={cn(
+                        "px-3 py-1.5 rounded-xl text-xs font-bold transition-all",
+                        defaultSemester === 'sem1'
+                          ? "bg-amber-500 text-white shadow-xs"
+                          : "text-[#90A4AE] hover:bg-amber-50 hover:text-amber-700"
+                      )}
+                    >
+                      1학기 (4/28~8/12)
+                    </button>
+                    <button
+                      onClick={() => setDefaultSemester('sem2')}
+                      className={cn(
+                        "px-3 py-1.5 rounded-xl text-xs font-bold transition-all",
+                        defaultSemester === 'sem2'
+                          ? "bg-emerald-600 text-white shadow-xs"
+                          : "text-[#90A4AE] hover:bg-emerald-50 hover:text-emerald-700"
+                      )}
+                    >
+                      2학기 (8/13~12/31)
+                    </button>
+                  </div>
+                )}
+
                 {editMode === 'week' && (
                   <div className="flex items-center gap-2 border-l pl-4 border-[#EEEEEE]">
                     <select 
-                      value={selectedWeekOffset}
-                      onChange={e => setSelectedWeekOffset(Number(e.target.value))}
+                      value={targetWeekStart}
+                      onChange={e => setSelectedWeekStart(e.target.value)}
                       className="bg-[#FAFAFA] border border-[#EEEEEE] text-xs font-bold text-[#455A64] py-1.5 px-3 rounded-xl outline-none cursor-pointer hover:border-[#CFD8DC] transition-colors"
                     >
                       {availableWeeks.map((week) => (
-                        <option key={week.offset} value={week.offset}>
-                          {week.displayLabel}
+                        <option key={week.dateStr} value={week.dateStr}>
+                          [{week.semesterLabel}] {week.displayLabel}
                         </option>
                       ))}
                     </select>
@@ -568,23 +686,40 @@ export default function AdminPanel({ tutors, schoolEvents, onClose, closedMonths
                 )}
               </div>
 
+              {editMode === 'default' && (
+                <div className={cn(
+                  "p-5 border rounded-3xl flex items-start gap-4",
+                  defaultSemester === 'sem1' ? "bg-amber-50/70 border-amber-200/70" : "bg-emerald-50/70 border-emerald-200/70"
+                )}>
+                  <Info size={20} className={cn("shrink-0 mt-0.5", defaultSemester === 'sem1' ? "text-amber-600" : "text-emerald-600")} />
+                  <div className="flex flex-col gap-1">
+                    <h4 className={cn("text-sm font-black", defaultSemester === 'sem1' ? "text-amber-800" : "text-emerald-800")}>
+                      {defaultSemester === 'sem1' ? '1학기 기본 주간 시간표 (2026.04.28 ~ 08.12)' : '2학기 기본 주간 시간표 (2026.08.13 ~ 12.31)'}
+                    </h4>
+                    <p className={cn("text-xs leading-relaxed", defaultSemester === 'sem1' ? "text-amber-700/80" : "text-emerald-700/80")}>
+                      1학기와 2학기 기본 시간표는 서로 분리되어 저장됩니다. 4/28 이전 및 12/31 이후 날짜에는 기본 근무시간이 적용되지 않으며, 저장 시 기간 외 개별 설정도 자동 정리됩니다.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {editMode === 'week' && (
                 <div className="p-6 bg-blue-50 border border-blue-100 rounded-3xl flex items-start gap-4">
                   <Calendar size={24} className="text-blue-500 shrink-0 mt-1" />
                   <div className="flex flex-col gap-1">
                     <h4 className="text-sm font-black text-blue-700">특정 주차 개별 설정 모드</h4>
                     <p className="text-xs text-blue-600/80 leading-relaxed">
-                      현재 <strong>{currentWeekObj.displayLabel}</strong>를 편집 중입니다. 
-                      이 주차의 설정만 변경되며, 기본 주간 설정은 영향을 받지 않습니다.
+                      현재 <strong>[{currentWeekObj.semesterLabel}] {currentWeekObj.displayLabel}</strong>를 편집 중입니다. 
+                      이 주차의 설정만 변경되며, 학기 기본 주간 설정은 영향을 받지 않습니다.
                     </p>
                   </div>
                 </div>
               )}
 
           {editTutors.map((tutor, tIdx) => {
-            const currentSchedule = (editMode === 'week' && tutor.weekOverrides?.[targetWeekStart]) 
-              ? tutor.weekOverrides[targetWeekStart] 
-              : tutor.workSchedule;
+            const currentSchedule = editMode === 'week'
+              ? (tutor.weekOverrides?.[targetWeekStart] ?? getWeekEffectiveSchedule(tutor, targetWeekStart))
+              : getTutorSemesterSchedule(tutor, defaultSemester);
             const isOverridden = editMode === 'week' && !!tutor.weekOverrides?.[targetWeekStart];
 
             return (
@@ -634,7 +769,7 @@ export default function AdminPanel({ tutors, schoolEvents, onClose, closedMonths
                                       : "bg-white border-[#EEEEEE] text-[#546E7A] hover:border-sky-200 hover:bg-[#F9FAFB]"
                                   )}
                                 >
-                                  <span className="font-mono text-xs">{week.displayLabel}</span>
+                                  <span className="font-mono text-xs">[{week.semesterLabel}] {week.displayLabel}</span>
                                   {isSelected && <Check size={14} className="text-white" />}
                                 </button>
                               );
@@ -729,25 +864,41 @@ export default function AdminPanel({ tutors, schoolEvents, onClose, closedMonths
                             </span>
                           </div>
                           {[0, 1, 2, 3, 4].map(dayIdx => {
-                            const isActive = currentSchedule[dayIdx]?.includes(period);
+                            const dayDateStr = editMode === 'week' ? format(addDays(parseISO(targetWeekStart), dayIdx), 'yyyy-MM-dd') : null;
+                            const isOutOfRange = !!(dayDateStr && !getSemesterForDate(dayDateStr));
+                            const isActive = !isOutOfRange && currentSchedule[dayIdx]?.includes(period);
                             return (
                               <button
                                 key={`${dayIdx}-${period}`}
                                 type="button"
+                                disabled={isOutOfRange}
                                 onClick={() => toggleDayPeriod(tutor.id, dayIdx, period)}
-                                title={`${["월", "화", "수", "목", "금"][dayIdx]}요일 ${isLunch ? '점심시간' : `${period}교시`} ${isActive ? '근무 해제' : '근무 활성화'}`}
+                                title={
+                                  isOutOfRange
+                                    ? `${dayDateStr} (근무기간 외)`
+                                    : `${["월", "화", "수", "목", "금"][dayIdx]}요일 ${isLunch ? '점심시간' : `${period}교시`} ${isActive ? '근무 해제' : '근무 활성화'}`
+                                }
                                 className={cn(
-                                  "group aspect-square rounded-2xl border transition-all flex items-center justify-center cursor-pointer",
-                                  isActive
-                                    ? (isLunch 
-                                        ? "bg-amber-100 border-amber-300 text-amber-700 shadow-sm" 
-                                        : (tutor.id === 'tutor1' ? "bg-[#FFF0F3] border-[#FFD1DC] text-[#EC407A] shadow-sm" : "bg-[#F0F7FF] border-[#B3E5FC] text-[#039BE5] shadow-sm shadow-sky-50"))
-                                    : (isLunch 
-                                        ? "bg-amber-50/20 border-dashed border-amber-200/60 text-amber-200 hover:bg-amber-50/50" 
-                                        : "bg-white border-[#F1F3F4] text-[#ECEFF1] hover:bg-[#F9F9F9]")
+                                  "group aspect-square rounded-2xl border transition-all flex items-center justify-center",
+                                  isOutOfRange
+                                    ? "bg-gray-100 border-gray-200 text-gray-300 cursor-not-allowed text-[10px] font-bold"
+                                    : cn(
+                                        "cursor-pointer",
+                                        isActive
+                                          ? (isLunch 
+                                              ? "bg-amber-100 border-amber-300 text-amber-700 shadow-sm" 
+                                              : (tutor.id === 'tutor1' ? "bg-[#FFF0F3] border-[#FFD1DC] text-[#EC407A] shadow-sm" : "bg-[#F0F7FF] border-[#B3E5FC] text-[#039BE5] shadow-sm shadow-sky-50"))
+                                          : (isLunch 
+                                              ? "bg-amber-50/20 border-dashed border-amber-200/60 text-amber-200 hover:bg-amber-50/50" 
+                                              : "bg-white border-[#F1F3F4] text-[#ECEFF1] hover:bg-[#F9F9F9]")
+                                      )
                                 )}
                               >
-                                <Check size={18} className={cn("transition-all", isActive ? "scale-100" : "scale-0 group-hover:scale-50 opacity-20")} />
+                                {isOutOfRange ? (
+                                  <span>기간외</span>
+                                ) : (
+                                  <Check size={18} className={cn("transition-all", isActive ? "scale-100" : "scale-0 group-hover:scale-50 opacity-20")} />
+                                )}
                               </button>
                             );
                           })}

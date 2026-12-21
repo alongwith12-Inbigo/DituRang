@@ -1,5 +1,16 @@
 import { format, addDays, parseISO, startOfWeek } from 'date-fns';
-import { Tutor, Reservation, ALL_PERIODS, LUNCH_PERIOD } from '../types';
+import {
+  Tutor,
+  Reservation,
+  ALL_PERIODS,
+  WeeklySchedule,
+  SemesterKey,
+  SEM1_START_DATE,
+  SEM1_END_DATE,
+  SEM2_START_DATE,
+  SEM2_END_DATE,
+  RECOVERED_SEM1_SCHEDULES
+} from '../types';
 
 export function parseDateSafe(dateStr: string): Date {
   if (!dateStr) return new Date();
@@ -21,6 +32,64 @@ export const PERIOD_START_TIMES: Record<number, string> = {
 };
 
 /**
+ * Returns the semester key for dateStr, or null if outside active working dates (2026-04-28 ~ 2026-12-31).
+ */
+export function getSemesterForDate(dateStr: string): SemesterKey | null {
+  if (dateStr >= SEM1_START_DATE && dateStr <= SEM1_END_DATE) return 'sem1';
+  if (dateStr >= SEM2_START_DATE && dateStr <= SEM2_END_DATE) return 'sem2';
+  return null;
+}
+
+/**
+ * Returns true if any weekday (Mon-Fri) of the given Monday weekStart falls inside 2026-04-28 ~ 2026-12-31.
+ */
+export function isWeekWithinActivePeriod(weekStartStr: string): boolean {
+  const weekEndStr = format(addDays(parseDateSafe(weekStartStr), 4), 'yyyy-MM-dd');
+  return weekEndStr >= SEM1_START_DATE && weekStartStr <= SEM2_END_DATE;
+}
+
+/**
+ * Returns a tutor's base weekly schedule for the given semester.
+ */
+export function getTutorSemesterSchedule(tutor: Tutor, semester: SemesterKey): WeeklySchedule {
+  if (semester === 'sem1') {
+    return tutor.semesterSchedules?.sem1 ?? RECOVERED_SEM1_SCHEDULES[tutor.id] ?? {};
+  }
+  return tutor.semesterSchedules?.sem2 ?? tutor.workSchedule ?? {};
+}
+
+/**
+ * Returns the base weekly schedule applicable to dateStr, or null if outside active period.
+ */
+export function getBaseScheduleForDate(tutor: Tutor, dateStr: string): WeeklySchedule | null {
+  const semester = getSemesterForDate(dateStr);
+  if (!semester) return null;
+  return getTutorSemesterSchedule(tutor, semester);
+}
+
+/**
+ * Returns all scheduled periods for the tutor on dateStr.
+ * Dates outside 2026-04-28 ~ 2026-12-31 or on weekends always return [].
+ */
+export function getScheduledPeriodsForDate(tutor: Tutor, dateStr: string): number[] {
+  const semester = getSemesterForDate(dateStr);
+  if (!semester) return [];
+
+  const dayDate = parseDateSafe(dateStr);
+  const dayIdx = (dayDate.getDay() + 6) % 7; // Monday = 0
+  if (dayIdx < 0 || dayIdx > 4) return [];
+
+  const mon = format(startOfWeek(dayDate, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+  const overrideDay = tutor.weekOverrides?.[mon]?.[dayIdx];
+  if (overrideDay !== undefined) {
+    return overrideDay;
+  }
+
+  const baseSchedule = getTutorSemesterSchedule(tutor, semester);
+  return baseSchedule[dayIdx] ?? [];
+}
+
+/**
  * Returns true if the given period on dateStr has already started or ended relative to `now`.
  */
 export function isPeriodInPast(dateStr: string, period: number, now: Date = new Date()): boolean {
@@ -40,13 +109,7 @@ export function isPeriodInPast(dateStr: string, period: number, now: Date = new 
  * Checks if the tutor is scheduled to work on this day and period.
  */
 export function isTutorScheduled(tutor: Tutor, dateStr: string, period: number): boolean {
-  const dayDate = parseDateSafe(dateStr);
-  const dayIdx = (dayDate.getDay() + 6) % 7; // Monday = 0
-  if (dayIdx < 0 || dayIdx > 4) return false;
-
-  const mon = format(startOfWeek(dayDate, { weekStartsOn: 1 }), 'yyyy-MM-dd');
-  const periods = tutor.weekOverrides?.[mon]?.[dayIdx] ?? tutor.workSchedule?.[dayIdx] ?? [];
-  return periods.includes(period);
+  return getScheduledPeriodsForDate(tutor, dateStr).includes(period);
 }
 
 /**

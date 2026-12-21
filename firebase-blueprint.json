@@ -10,7 +10,15 @@
         "isActive": { "type": "boolean" },
         "workSchedule": {
           "type": "object",
-          "description": "Map of dayIndex (0-4 for Mon-Fri) to array of active periods (0-7, where 0 is lunch)"
+          "description": "Legacy/2nd-semester default weekly schedule mapping dayIndex (0-4 for Mon-Fri) to array of active periods (0-7, where 0 is lunch)"
+        },
+        "semesterSchedules": {
+          "type": "object",
+          "description": "Separate default weekly schedules for sem1 (2026-04-28 ~ 2026-08-12) and sem2 (2026-08-13 ~ 2026-12-31)"
+        },
+        "weekOverrides": {
+          "type": "object",
+          "description": "Optional per-week schedule overrides keyed by Monday YYYY-MM-DD"
         }
       },
       "required": ["id", "name", "isActive"]

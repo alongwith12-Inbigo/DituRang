@@ -8,12 +8,30 @@ export interface SchoolEvent {
 
 export type ReservationType = 'priority' | 'normal';
 
+export type WeeklySchedule = { [dayIndex: number]: number[] };
+export type SemesterKey = 'sem1' | 'sem2';
+
+export const SEM1_START_DATE = '2026-04-28';
+export const SEM1_END_DATE = '2026-08-12';
+export const SEM2_START_DATE = '2026-08-13';
+export const SEM2_END_DATE = '2026-12-31';
+
+// Recovered from 1st semester weekOverrides and reservation history (total 756h with sem2)
+export const RECOVERED_SEM1_SCHEDULES: Record<string, WeeklySchedule> = {
+  tutor1: { 0: [1, 2, 3, 4], 1: [1, 2, 3, 4], 2: [5, 6, 7], 3: [], 4: [5, 6, 7] },
+  tutor2: { 0: [5, 6, 7], 1: [5, 6, 7], 2: [], 3: [1, 2, 3, 4], 4: [1, 2, 3, 4] },
+};
+
 export interface Tutor {
   id: string;
   name: string;
   isActive: boolean;
-  workSchedule: { [dayIndex: number]: number[] }; // Default weekly schedule
-  weekOverrides?: { [weekStart: string]: { [dayIndex: number]: number[] } }; // Optional overrides for specific weeks
+  workSchedule: WeeklySchedule; // Legacy/2nd-semester default weekly schedule
+  semesterSchedules?: {
+    sem1?: WeeklySchedule; // 2026-04-28 ~ 2026-08-12
+    sem2?: WeeklySchedule; // 2026-08-13 ~ 2026-12-31
+  };
+  weekOverrides?: { [weekStart: string]: WeeklySchedule }; // Optional overrides for specific weeks
 }
 
 export interface Reservation {
